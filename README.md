@@ -1,311 +1,106 @@
-# 🔐 Aspen Core — Segurança Digital
+# Aspen Core Mobile
 
-> Aplicativo mobile de autenticação segura via NFC e biometria, desenvolvido como Trabalho de Conclusão de Curso (TCC).
+Aplicativo mobile do **Aspen Core**, produto de cibersegurança inspirado em chaves físicas como a YubiKey, que usa NFC e biometria para substituir senhas. Projeto de TCC do curso Técnico em Desenvolvimento de Sistemas (Etec de Itaquaquecetuba).
 
----
+O backend está em [aspen-api](https://github.com/RafaelAlvesdeSouzaSilva/aspen-api).
 
-## 📱 Sobre o Projeto
+## O problema
 
-O **Aspen Core** é uma solução brasileira de segurança digital inspirada na YubiKey, tornando a autenticação mais acessível e eliminando a dependência de senhas. O celular funciona como um hardware de autenticação — basta aproximá-lo via NFC e confirmar com biometria para liberar o acesso a sites e aplicativos.
+Senhas são esquecidas, reutilizadas e vulneráveis a phishing. O Aspen Core propõe uma autenticação sem senha, em que o acesso é liberado pela combinação de algo que o usuário tem (a Aspen Key, via NFC) com algo que ele é (a biometria).
 
-### 🎯 Problema que resolve
-Empresas e usuários sofrem com o gerenciamento de senhas: são esquecidas, reutilizadas e vulneráveis a ataques de phishing. O Aspen Core elimina esse problema usando o celular como chave de acesso.
+## Funcionalidades
 
-### ✨ Funcionalidades
-- ✅ Cadastro e login com autenticação JWT
-- ✅ Recuperação de senha por e-mail com código
-- ✅ Dashboard com resumo de segurança
-- ✅ Gerenciamento de dispositivos conectados
-- ✅ Planos de assinatura (Básico, Padrão, Premium)
-- ✅ Perfil do usuário com abas (Dados, Segurança, Pagamento, Assinatura)
-- ✅ Notificações de eventos da conta
-- ✅ Configurações (Conta, Privacidade, Segurança, Preferências)
-- ✅ Tela de desbloqueio via NFC + biometria
-- ✅ APK Android disponível para instalação direta
+- Cadastro e login com Firebase Authentication
+- Login e desbloqueio por biometria (digital ou rosto)
+- Tela de desbloqueio com leitura NFC e confirmação biométrica
+- Pareamento e detecção da Aspen Key por Bluetooth Low Energy
+- Recuperação de senha por e-mail
+- Dashboard com resumo de segurança
+- Gerenciamento de dispositivos e sessões ativas
+- Planos de assinatura (Básico, Padrão e Premium)
+- Perfil com dados, segurança, pagamento e assinatura
+- Notificações de eventos da conta
+- Configurações de conta, privacidade, segurança e preferências
+- Quatro idiomas: português, inglês, espanhol e francês
+- Tema claro e escuro
+- Termos de uso e política de privacidade
 
----
+## Tecnologias
 
-## 👥 Equipe
+- React Native 0.81 e Expo SDK 54
+- Expo Router (navegação por arquivos)
+- TypeScript
+- Firebase Authentication e Firestore
+- Axios para comunicação com a API
+- AsyncStorage
+- `expo-local-authentication` (biometria)
+- `react-native-nfc-manager` (NFC)
+- `react-native-ble-plx` (Bluetooth)
+- `expo-location` e MapLibre (última posição conhecida da Aspen Key)
+- EAS Build e Gradle para gerar o APK
 
-| Nome | Função |
-|------|--------|
-| Rafael Alves de Souza Silva | Desenvolvedor Mobile & Backend |
-| Caio Lacerda | Integrante |
-| Igor Oliveira | Integrante |
-| Enzo Henrique | Integrante |
-| Paulo Souza | Integrante |
+## Estrutura
 
----
+```
+app/
+├── (tabs)/          telas principais: dashboard, dispositivos, planos,
+│                    perfil, notificações, configurações, sessões, Aspen Keys
+├── login.tsx
+├── register.tsx
+├── esqueci-senha.tsx
+├── desbloqueio.tsx  NFC + biometria
+├── aspen-key-pareamento.tsx
+└── aspen-key-detalhe.tsx
+components/          componentes reutilizáveis
+contexts/            idiomas (i18n)
+services/            api, firebase, ble, sessão
+constants/           cores e tema
+```
 
-## 🛠️ Tecnologias Utilizadas
+## Como rodar
 
-### Mobile (App)
-- [React Native](https://reactnative.dev/) + [Expo](https://expo.dev/)
-- [Expo Router](https://expo.github.io/router/) — navegação por arquivos
-- [TypeScript](https://www.typescriptlang.org/)
-- [Axios](https://axios-http.com/) — requisições HTTP
-- [AsyncStorage](https://react-native-async-storage.github.io/async-storage/) — armazenamento local
-- [expo-local-authentication](https://docs.expo.dev/versions/latest/sdk/local-authentication/) — biometria
-- [react-native-nfc-manager](https://github.com/revtel/react-native-nfc-manager) — NFC
-- [EAS Build](https://docs.expo.dev/build/introduction/) — geração do APK
+Pré-requisitos: Node.js, Git e, para testar NFC e Bluetooth, um celular Android com Android Studio e JDK 17 instalados.
 
-### Backend (API)
-- [Node.js](https://nodejs.org/) + [Express](https://expressjs.com/)
-- [PostgreSQL](https://www.postgresql.org/) — banco de dados
-- [bcryptjs](https://github.com/dcodeIO/bcrypt.js) — criptografia de senhas
-- [jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) — autenticação JWT
-- [Resend](https://resend.com/) — envio de e-mails
-- [Render](https://render.com/) — hospedagem da API e banco de dados
-
----
-
-## 📁 Estrutura do Projeto
-aspen-m/                        ← Projeto Mobile (Expo)
-
-├── app/
-
-│   ├── (tabs)/
-
-│   │   ├── dashboard.tsx       ← Tela principal
-
-│   │   ├── dispositivos.tsx    ← Gerenciar dispositivos
-
-│   │   ├── planos.tsx          ← Planos de assinatura
-
-│   │   ├── profile.tsx         ← Perfil do usuário
-
-│   │   ├── notificacao.tsx     ← Notificações
-
-│   │   └── configuracoes.tsx   ← Configurações
-
-│   ├── login.tsx               ← Tela de login
-
-│   ├── register.tsx            ← Tela de cadastro
-
-│   ├── esqueci-senha.tsx       ← Recuperação de senha
-
-│   └── desbloqueio.tsx         ← Tela NFC + biometria
-
-├── components/
-
-│   └── Header.tsx              ← Componente de cabeçalho reutilizável
-
-├── services/
-
-│   └── api.ts                  ← Configuração do Axios
-
-├── assets/
-
-│   └── images/                 ← Ícones e imagens
-
-├── app.json                    ← Configuração do Expo
-
-└── eas.json                    ← Configuração do EAS Build
-aspen-api/                      ← Backend (Node.js)
-
-├── server.js                   ← API completa
-
-├── .env                        ← Variáveis de ambiente (não subir no Git)
-
-└── package.json
-
----
-
-## 🚀 Como Rodar o Projeto
-
-### Pré-requisitos
-- [Node.js](https://nodejs.org/) instalado
-- [Git](https://git-scm.com/) instalado
-- Conta no [Expo](https://expo.dev/)
-- Aplicativo **Expo Go** no celular (para testar)
-
----
-
-### 📲 Rodando o App Mobile
-
-**1. Clone o repositório:**
 ```bash
 git clone https://github.com/RafaelAlvesdeSouzaSilva/aspen-m.git
 cd aspen-m
+npm install
 ```
 
-**2. Instale as dependências:**
-```bash
-npm install --legacy-peer-deps
-```
+**Interface e navegação:** o Expo Go basta.
 
-**3. Configure a API:**
-
-Abra o arquivo `services/api.ts` e coloque a URL da API:
-```ts
-const BASE_URL = 'https://aspen-api-crqt.onrender.com';
-```
-
-**4. Rode o projeto:**
 ```bash
 npx expo start
 ```
 
-**5. Abra no celular:**
-- Instale o **Expo Go** no celular
-- Escaneie o QR Code que aparecer no terminal
+**NFC e Bluetooth:** não funcionam no Expo Go, porque usam módulos nativos. Gere um build de desenvolvimento com o celular conectado:
 
----
-
-### ⚙️ Rodando o Backend Localmente
-
-**1. Clone o repositório do backend:**
 ```bash
-git clone https://github.com/RafaelAlvesdeSouzaSilva/aspen-api.git
-cd aspen-api
+npx expo run:android
 ```
 
-**2. Instale as dependências:**
+## Gerar o APK
+
+Pelo EAS Build:
+
 ```bash
-npm install
+npx eas build -p android --profile preview
 ```
 
-**3. Crie o arquivo `.env`:**
-```env
-DATABASE_URL=postgresql://usuario:senha@localhost:5432/aspencore
-JWT_SECRET=aspencore_secret_2024
-RESEND_API_KEY=sua_api_key_aqui
-PORT=3000
-NODE_ENV=development
-```
+Ou localmente, pelo Gradle, na pasta `android` gerada pelo `expo prebuild` (requer JDK 17).
 
-**4. Crie o banco de dados:**
+## Configuração
 
-Abra o MySQL Workbench ou psql e rode:
-```sql
-CREATE DATABASE aspencore;
-```
+- A configuração pública do Firebase está em `services/firebase.ts`.
+- O endereço da API está em `services/api.ts`. Para testar contra um backend local, altere a `BASE_URL`.
 
-As tabelas são criadas automaticamente quando o servidor inicia.
+## Limitações conhecidas
 
-**5. Rode o servidor:**
-```bash
-node server.js
-```
+- O pareamento da Aspen Key fica salvo apenas no aparelho. A sincronização com o backend e com o site ainda não foi implementada.
+- A detecção por Bluetooth identifica apenas a presença da Aspen Key por perto, sem troca de dados.
+- O checkout de planos é simulado, sem cobrança real.
 
-O servidor estará disponível em `http://localhost:3000`
 
----
-
-### 📦 Gerando o APK Android
-
-**1. Instale o EAS CLI:**
-```bash
-npm install -g eas-cli
-```
-
-**2. Faça login no Expo:**
-```bash
-eas login
-```
-
-**3. Gere o APK:**
-```bash
-eas build --platform android --profile preview
-```
-
-**4.** Aguarde o build (~15 minutos) e baixe o APK pelo link gerado.
-
----
-
-## 🌐 API — Endpoints
-
-| Método | Rota | Descrição |
-|--------|------|-----------|
-| GET | `/` | Teste — verifica se a API está rodando |
-| POST | `/auth/cadastro` | Cadastrar novo usuário |
-| POST | `/auth/login` | Login do usuário |
-| GET | `/usuario/perfil` | Buscar perfil (autenticado) |
-| POST | `/auth/esqueci-senha` | Solicitar código de recuperação |
-| POST | `/auth/redefinir-senha` | Redefinir senha com código |
-
-### Exemplo de requisição — Login:
-```json
-POST /auth/login
-{
-  "email": "usuario@email.com",
-  "senha": "minhasenha123"
-}
-```
-
-### Resposta:
-```json
-{
-  "mensagem": "Login realizado com sucesso!",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "usuario": {
-    "id": 1,
-    "nome": "Rafael Alves",
-    "email": "usuario@email.com",
-    "plano": "basico"
-  }
-}
-```
-
----
-
-## 🔐 Como funciona o NFC + Biometria
-
-1. Usuário abre a tela de **Modo de Acesso NFC** no app
-2. Aproxima o celular de uma **tag NFC** ou dispositivo compatível
-3. O app detecta a tag e solicita **autenticação biométrica** (digital ou facial)
-4. Após confirmação, o acesso é **liberado automaticamente**
-5. Elimina completamente a necessidade de digitar senhas
-
----
-
-## 🏗️ Arquitetura do Sistema
-
-┌─────────────────┐         ┌─────────────────┐         ┌─────────────────┐
-
-│                 │  HTTPS  │                 │   SQL   │                 │
-
-│   App Mobile    │ ──────► │   API Node.js   │ ──────► │   PostgreSQL    │
-
-│  (React Native) │         │   (Render)      │         │   (Render)      │
-
-│                 │         │                 │         │                 │
-
-└─────────────────┘         └─────────────────┘         └─────────────────┘
-
-│                           │
-
-│ NFC                       │ Resend
-
-▼                           ▼
-
-┌─────────────────┐         ┌─────────────────┐
-
-│   Tag/Hardware  │         │   E-mail do     │
-
-│      NFC        │         │    Usuário      │
-
-└─────────────────┘         └─────────────────┘
----
-
-## 🌍 Deploy
-
-| Serviço | Plataforma | URL |
-|---------|------------|-----|
-| API Backend | Render | https://aspen-api-crqt.onrender.com |
-| Banco de dados | Render PostgreSQL | Interno |
-| Site institucional | Render | https://aspencore.onrender.com |
-| E-mail transacional | Resend | — |
-
----
-
-## 📄 Licença
-
-Este projeto foi desenvolvido para fins acadêmicos como Trabalho de Conclusão de Curso.
-
----
-
-<div align="center">
-  <p>Desenvolvido com 💚 pela equipe Aspen Core</p>
-  <p>Rafael Alves • Caio Lacerda • Igor Oliveira • Enzo Henrique • Paulo Souza</p>
-</div>
+| Igor Oliveira | Integrante |
+| Enzo Henrique | Integrante |
+| Paulo Souza | Integrante |
