@@ -190,7 +190,7 @@ export default function Desbloqueio() {
         {etapa === "aguardando_nfc" && (
           <TouchableOpacity style={[styles.btnTeste, { borderColor: TEAL }]} onPress={pedirBiometria}>
             <Ionicons name="finger-print-outline" size={16} color={TEAL} />
-            <Text style={[styles.btnTesteText, { color: TEAL }]}>Testar só biometria (sem NFC)</Text>
+            <Text style={[styles.btnTesteText, { color: TEAL }]}>Simular aproximação da chave (demo)</Text>
           </TouchableOpacity>
         )}
       </View>

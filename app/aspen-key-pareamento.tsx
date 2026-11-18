@@ -6,7 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useI18n } from "@/contexts/i18n";
 import { useScanAspenKeys, type AspenKeyEncontrada } from "@/services/ble";
-import { parearAspenKey, type ModeloAspenKey } from "@/services/aspen-keys-local";
+import { listarAspenKeysPareadas, parearAspenKey, type ModeloAspenKey } from "@/services/aspen-keys-local";
 
 const TEAL = "#0b6b6b";
 
@@ -28,6 +28,14 @@ export default function AspenKeyPareamento() {
 
   const [modalModelo, setModalModelo] = useState<AspenKeyEncontrada | null>(null);
   const [pareando, setPareando] = useState(false);
+  const [idsPareados, setIdsPareados] = useState<string[]>([]);
+
+  useEffect(() => {
+    listarAspenKeysPareadas().then((l) => setIdsPareados(l.map((k) => k.id)));
+  }, []);
+
+  const unicaNaoPareada =
+    encontradas.length === 1 && idsPareados.length === 0 ? encontradas[0] : null;
 
   useEffect(() => {
     iniciar();
@@ -79,6 +87,13 @@ export default function AspenKeyPareamento() {
           </View>
         )}
       </View>
+
+      {unicaNaoPareada && (
+        <TouchableOpacity style={styles.btnUmToque} onPress={() => setModalModelo(unicaNaoPareada)}>
+          <Ionicons name="link-outline" size={18} color="white" />
+          <Text style={styles.btnUmToqueText}>Parear esta chave</Text>
+        </TouchableOpacity>
+      )}
 
       <View style={styles.lista}>
         {!erro && !escaneando && encontradas.length === 0 && (
@@ -167,6 +182,8 @@ const styles = StyleSheet.create({
   erroTexto: { color: "#ef4444", fontSize: 13, textAlign: "center" },
   btnTentarNovamente: { backgroundColor: TEAL, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 8, marginTop: 4 },
   btnTentarNovamenteText: { color: "white", fontWeight: "700", fontSize: 13 },
+  btnUmToque: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: TEAL, marginHorizontal: 16, marginBottom: 14, borderRadius: 12, paddingVertical: 14 },
+  btnUmToqueText: { color: "white", fontWeight: "700", fontSize: 14 },
   lista: { paddingHorizontal: 16, gap: 10 },
   vazioTexto: { textAlign: "center", fontSize: 13, marginTop: 40 },
   itemCard: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 12, borderWidth: 0.5, padding: 14 },

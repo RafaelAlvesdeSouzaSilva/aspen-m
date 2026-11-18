@@ -31,6 +31,7 @@ export type AspenKeyPareada = {
   nome: string;
   modelo: ModeloAspenKey;
   ultimaLocalizacao: UltimaLocalizacao | null;
+  apiDeviceId?: string | null; // id do device aspenkey_lite no Aspen Core
 };
 
 export async function listarAspenKeysPareadas(): Promise<AspenKeyPareada[]> {
@@ -48,10 +49,16 @@ async function salvarTudo(lista: AspenKeyPareada[]): Promise<void> {
 
 export async function parearAspenKey(id: string, nome: string, modelo: ModeloAspenKey): Promise<AspenKeyPareada> {
   const lista = await listarAspenKeysPareadas();
-  const nova: AspenKeyPareada = { id, nome, modelo, ultimaLocalizacao: null };
+  const anterior = lista.find((k) => k.id === id);
+  const nova: AspenKeyPareada = { id, nome, modelo, ultimaLocalizacao: null, apiDeviceId: anterior?.apiDeviceId ?? null };
   const semDuplicata = lista.filter((k) => k.id !== id);
   await salvarTudo([nova, ...semDuplicata]);
   return nova;
+}
+
+export async function vincularApiDevice(id: string, apiDeviceId: string | null): Promise<void> {
+  const lista = await listarAspenKeysPareadas();
+  await salvarTudo(lista.map((k) => (k.id === id ? { ...k, apiDeviceId } : k)));
 }
 
 export async function removerAspenKey(id: string): Promise<void> {

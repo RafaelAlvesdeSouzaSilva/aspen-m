@@ -14,22 +14,47 @@ import * as Location from "expo-location";
 // Architecture for ativada no projeto, revisar este arquivo pra API nova.
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import { useI18n } from "@/contexts/i18n";
+import api from "@/services/api";
 import {
-  listarAspenKeysPareadas, atualizarLocalizacaoAspenKey, removerAspenKey,
+  listarAspenKeysPareadas, atualizarLocalizacaoAspenKey, removerAspenKey, vincularApiDevice,
   calcularStatus, STATUS_INFO, type AspenKeyPareada,
 } from "@/services/aspen-keys-local";
+import { useRastreioAspenKey, textoVisto } from "@/services/aspen-key-tracker";
 
 const TEAL = "#0b6b6b";
 
-// Estilo de mapa sem exigir chave nenhuma — tiles demo do próprio MapLibre.
-// Trocar pela URL de estilo definitiva do projeto quando/se a equipe tiver
-// uma (ex: hospedando estilo próprio ou usando outro provedor sem custo).
-const MAP_STYLE_URL = "https://demotiles.maplibre.org/style.json";
+// Tiles do OpenStreetMap, sem chave nenhuma (o demotiles do MapLibre só
+// tem contorno de países, não mostra ruas no zoom 15).
+const MAP_STYLE_URL = JSON.stringify({
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "© OpenStreetMap contributors",
+    },
+  },
+  layers: [{ id: "osm", type: "raster", source: "osm" }],
+});
 
 const MODELO_LABEL: Record<string, string> = {
   aspenkey_lite: "Aspen Key Lite",
   aspenkey_pro: "Aspen Key Pro",
 };
+
+function circuloPoligono(lng: number, lat: number, raioM: number, passos = 64) {
+  const coords: [number, number][] = [];
+  const dLat = raioM / 111320;
+  const dLng = raioM / (111320 * Math.cos((lat * Math.PI) / 180));
+  for (let i = 0; i <= passos; i++) {
+    const a = (i / passos) * 2 * Math.PI;
+    coords.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  return { type: "Feature" as const, properties: {}, geometry: { type: "Polygon" as const, coordinates: [coords] } };
+}
+
+type DeviceApi = { id: string; name: string };
 
 export default function AspenKeyDetalhe() {
   const router = useRouter();
@@ -39,17 +64,50 @@ export default function AspenKeyDetalhe() {
   const [chave, setChave] = useState<AspenKeyPareada | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [atualizandoLocal, setAtualizandoLocal] = useState(false);
+  const [mostrarVinculo, setMostrarVinculo] = useState(false);
+  const [devicesApi, setDevicesApi] = useState<DeviceApi[]>([]);
+  const [carregandoApi, setCarregandoApi] = useState(false);
+  const [erroApi, setErroApi] = useState<string | null>(null);
 
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  async function carregar() {
-    setCarregando(true);
+  async function carregar(comSpinner = true) {
+    if (comSpinner) setCarregando(true);
     const lista = await listarAspenKeysPareadas();
     setChave(lista.find((k) => k.id === id) ?? null);
     setCarregando(false);
+  }
+
+  // Rastreio em primeiro plano: só roda com esta tela aberta (demonstração, sem BLE em segundo plano).
+  const rastreio = useRastreioAspenKey(chave, chave?.modelo === "aspenkey_lite", () => carregar(false));
+
+  async function abrirVinculo() {
+    setMostrarVinculo(true);
+    setCarregandoApi(true);
+    setErroApi(null);
+    try {
+      const res = await api.get("/devices");
+      const lista: any[] = res.data?.data?.devices ?? res.data?.devices ?? (Array.isArray(res.data) ? res.data : []);
+      setDevicesApi(
+        lista
+          .filter((d) => d.kind === "hardware" && d.model === "aspenkey_lite")
+          .map((d) => ({ id: String(d.id), name: d.name })),
+      );
+    } catch {
+      setErroApi("Não foi possível carregar suas Aspen Keys do Aspen Core.");
+    } finally {
+      setCarregandoApi(false);
+    }
+  }
+
+  async function escolherApiDevice(apiId: string | null) {
+    if (!chave) return;
+    await vincularApiDevice(chave.id, apiId);
+    setMostrarVinculo(false);
+    await carregar(false);
   }
 
   async function marcarComoPerto() {
@@ -135,6 +193,60 @@ export default function AspenKeyDetalhe() {
         </View>
       </View>
 
+      {ehLite && (
+        <View style={[styles.liveCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.liveLinha}>
+            <View style={[styles.liveDot, { backgroundColor: rastreio.visivelAgora ? "#16a34a" : "#94a3b8" }]} />
+            <Text style={[styles.liveTitulo, { color: colors.text }]}>{textoVisto(rastreio.ultimaVisaoEm, rastreio.agora)}</Text>
+            {rastreio.visivelAgora && rastreio.distanciaM != null && (
+              <Text style={[styles.liveDist, { color: TEAL }]}>~{Math.round(rastreio.distanciaM)} m</Text>
+            )}
+          </View>
+          <Text style={[styles.liveSub, { color: colors.textMuted }]}>
+            {rastreio.visivelAgora
+              ? "Registrando a posição do seu celular a cada 15 s enquanto esta tela estiver aberta."
+              : "Deixe a Aspen Key ligada por perto e mantenha esta tela aberta para detectá-la."}
+          </Text>
+          {rastreio.erro && <Text style={styles.liveErro}>{rastreio.erro}</Text>}
+          <View style={styles.vinculoLinha}>
+            <Ionicons name={chave.apiDeviceId ? "cloud-done-outline" : "cloud-offline-outline"} size={16} color={chave.apiDeviceId ? TEAL : colors.textMuted} />
+            <Text style={[styles.vinculoTexto, { color: colors.textSec }]}>
+              {chave.apiDeviceId ? "Vinculada à sua conta Aspen Core" : "Não vinculada à conta Aspen Core"}
+            </Text>
+            <TouchableOpacity onPress={abrirVinculo}>
+              <Text style={styles.vinculoAcao}>{chave.apiDeviceId ? "Trocar" : "Vincular"}</Text>
+            </TouchableOpacity>
+          </View>
+          {mostrarVinculo && (
+            <View style={styles.vinculoLista}>
+              {carregandoApi ? (
+                <ActivityIndicator color={TEAL} />
+              ) : erroApi ? (
+                <Text style={styles.liveErro}>{erroApi}</Text>
+              ) : devicesApi.length === 0 ? (
+                <Text style={[styles.liveSub, { color: colors.textMuted }]}>
+                  Nenhuma Aspen Key Lite encontrada na sua conta. Crie uma no site, em Dispositivos, e volte aqui.
+                </Text>
+              ) : (
+                devicesApi.map((d) => (
+                  <TouchableOpacity key={d.id} style={[styles.vinculoItem, { borderColor: colors.border }]} onPress={() => escolherApiDevice(d.id)}>
+                    <Text style={[styles.vinculoItemTexto, { color: colors.text }]}>{d.name}</Text>
+                  </TouchableOpacity>
+                ))
+              )}
+              {chave.apiDeviceId && (
+                <TouchableOpacity onPress={() => escolherApiDevice(null)}>
+                  <Text style={styles.vinculoDesvincular}>Desvincular</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={() => setMostrarVinculo(false)}>
+                <Text style={[styles.vinculoDesvincular, { color: colors.textSec }]}>Fechar</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      )}
+
       {chave.ultimaLocalizacao ? (
         <>
           <View style={styles.mapaWrap}>
@@ -143,6 +255,15 @@ export default function AspenKeyDetalhe() {
                 zoomLevel={15}
                 centerCoordinate={[chave.ultimaLocalizacao.lng, chave.ultimaLocalizacao.lat]}
               />
+              {chave.ultimaLocalizacao.precisao != null && (
+                <MapLibreGL.ShapeSource
+                  id="precisao"
+                  shape={circuloPoligono(chave.ultimaLocalizacao.lng, chave.ultimaLocalizacao.lat, chave.ultimaLocalizacao.precisao)}
+                >
+                  <MapLibreGL.FillLayer id="precisao-fill" style={{ fillColor: TEAL, fillOpacity: 0.15 }} />
+                  <MapLibreGL.LineLayer id="precisao-line" style={{ lineColor: TEAL, lineWidth: 1.5, lineOpacity: 0.7 }} />
+                </MapLibreGL.ShapeSource>
+              )}
               <MapLibreGL.PointAnnotation
                 id="ultima-localizacao"
                 coordinate={[chave.ultimaLocalizacao.lng, chave.ultimaLocalizacao.lat]}
@@ -219,5 +340,19 @@ const styles = StyleSheet.create({
   emptyMapaTexto: { fontSize: 13 },
   btnPerto: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: TEAL, marginHorizontal: 16, marginTop: 20, borderRadius: 12, paddingVertical: 15 },
   btnPertoText: { color: "white", fontWeight: "700", fontSize: 14 },
+  liveCard: { marginHorizontal: 16, marginBottom: 14, borderRadius: 14, borderWidth: 0.5, padding: 14, gap: 8 },
+  liveLinha: { flexDirection: "row", alignItems: "center", gap: 8 },
+  liveDot: { width: 10, height: 10, borderRadius: 5 },
+  liveTitulo: { fontSize: 15, fontWeight: "700", flex: 1 },
+  liveDist: { fontSize: 15, fontWeight: "700" },
+  liveSub: { fontSize: 12, lineHeight: 17 },
+  liveErro: { color: "#ef4444", fontSize: 12 },
+  vinculoLinha: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  vinculoTexto: { fontSize: 12, flex: 1 },
+  vinculoAcao: { color: TEAL, fontWeight: "700", fontSize: 12 },
+  vinculoLista: { gap: 8, marginTop: 4 },
+  vinculoItem: { borderWidth: 1, borderRadius: 10, padding: 12 },
+  vinculoItemTexto: { fontSize: 14, fontWeight: "600" },
+  vinculoDesvincular: { color: "#ef4444", fontSize: 12, fontWeight: "600", textAlign: "center", paddingVertical: 4 },
   avisoLite: { fontSize: 11, textAlign: "center", marginHorizontal: 24, marginTop: 10, lineHeight: 16 },
 });

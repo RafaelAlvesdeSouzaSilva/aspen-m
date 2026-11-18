@@ -9,7 +9,7 @@ export const ASPEN_KEY_SERVICE_UUID = "4b544159-4153-5045-4e4b-455931000001";
 // Uma única instância do BleManager para o app inteiro — criar mais de uma
 // duplica listeners nativos e desperdiça bateria.
 let bleManagerSingleton: BleManager | null = null;
-function getBleManager(): BleManager {
+export function getBleManager(): BleManager {
   if (!bleManagerSingleton) bleManagerSingleton = new BleManager();
   return bleManagerSingleton;
 }
@@ -85,7 +85,7 @@ export function useScanAspenKeys() {
         setEscaneando(true);
         managerRef.current.startDeviceScan(
           [ASPEN_KEY_SERVICE_UUID],
-          { allowDuplicates: false },
+          { allowDuplicates: true },
           (erroScan, device) => {
             if (erroScan) {
               setErro(erroScan.message ?? "Erro ao escanear dispositivos Bluetooth.");

@@ -26,8 +26,16 @@ function traduzirErroFirebase(codigo: string) {
       return "E-mail inválido.";
     case "auth/weak-password":
       return "Senha muito fraca. Use pelo menos 6 caracteres.";
+    case "auth/password-does-not-meet-requirements":
+      return "A senha não atende aos requisitos de segurança. Use pelo menos 8 caracteres com letra maiúscula, minúscula, número e símbolo (ex.: @ # !).";
+    case "auth/network-request-failed":
+      return "Sem conexão com a internet. Confira o Wi-Fi ou os dados móveis.";
+    case "auth/too-many-requests":
+      return "Muitas tentativas. Aguarde alguns minutos e tente de novo.";
+    case "auth/operation-not-allowed":
+      return "Cadastro por e-mail desativado no Firebase (Authentication > Sign-in method).";
     default:
-      return "Erro ao conectar com o servidor.";
+      return `Não foi possível criar a conta (${codigo || "sem código"}).`;
   }
 }
 
@@ -75,6 +83,10 @@ try {
   console.log("SYNC-PROFILE RESPOSTA:", JSON.stringify(res.data));
 } catch (syncErr: any) {
   console.log("SYNC-PROFILE ERRO:", syncErr?.response?.data, syncErr?.message);
+  Alert.alert(
+    "Perfil não criado",
+    `Sua conta foi criada, mas o perfil não foi salvo no servidor.\nStatus: ${syncErr?.response?.status ?? "sem resposta"}\n${JSON.stringify(syncErr?.response?.data ?? syncErr?.message)}`
+  );
 }
 
       Alert.alert("Sucesso!", "Conta criada com sucesso!", [
@@ -92,6 +104,7 @@ try {
         );
         return;
       }
+      console.log("CADASTRO ERRO:", err?.code, err?.message);
       const msg = traduzirErroFirebase(err.code);
       Alert.alert("Erro", msg);
     } finally {

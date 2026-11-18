@@ -1,4 +1,7 @@
+import { useEffect } from "react";
 import { Image } from "react-native";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "@/services/firebase";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
@@ -14,6 +17,13 @@ const { height } = Dimensions.get("window");
 
 export default function Home() {
   const router = useRouter();
+
+  useEffect(() => {
+    const cancelar = onAuthStateChanged(auth, (user) => {
+      if (user) router.replace("/(tabs)/dashboard");
+    });
+    return cancelar;
+  }, [router]);
 
   return (
     <ScrollView style={styles.container} bounces={false}>
