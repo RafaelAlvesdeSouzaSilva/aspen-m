@@ -7,6 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Header from "@/components/Header";
 import { useI18n } from "@/contexts/i18n";
+import { useRouter } from "expo-router";
 import api from "@/services/api";
 
 const TEAL = "#0b6b6b";
@@ -80,6 +81,7 @@ function formatarData(dataStr: string | null) {
 }
 
 export default function Planos() {
+  const router = useRouter();
   const { colors, t } = useI18n();
 
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -115,11 +117,15 @@ export default function Planos() {
       const res = await api.get("/auth/me");
       setUsuario(extrairUsuario(res));
     } catch (err: any) {
+      if (err?.response?.status === 404) {
+        router.replace("/completar-cadastro" as any);
+        return;
+      }
       setErro(err?.response?.data?.message ?? "Não foi possível carregar seus planos.");
     } finally {
       setCarregando(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     carregarUsuario();

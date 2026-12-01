@@ -8,8 +8,8 @@ import {
 
 const LOGO_ESCURA = require("@/assets/images/logo-alt.png");
 const LOGO_CLARA = require("@/assets/images/logo-icone.png");
-import { Alert } from "react-native";
 import { signOut } from "firebase/auth";
+import { jaPediuPermissoes, marcarPedidoPermissoes, verificarPermissoes } from "@/services/permissoes";
 import { collection, query, orderBy, limit, onSnapshot, type Timestamp } from "firebase/firestore";
 import { auth, db } from "@/services/firebase";
 import api from "@/services/api";
@@ -104,23 +104,28 @@ export default function Dashboard() {
     // segue seu próprio caminho: o nome/plano aparece assim que
     // /auth/me responder, sem depender do /dashboard/summary.
     api.get("/auth/me")
-      .then((res) => setUsuario(extrairUsuario(res)))
-      .catch(async (err) => {
-        console.error("Erro ao carregar /auth/me:", err?.response?.status, err?.response?.data ?? err?.message);
-        const u = auth.currentUser;
-        const nome = u?.displayName || u?.email?.split("@")[0] || "Usuário";
+      .then(async (res) => {
+        setUsuario(extrairUsuario(res));
         try {
-          await api.post("/auth/sync-profile", { name: nome });
-          const res = await api.get("/auth/me");
-          setUsuario(extrairUsuario(res));
-        } catch (e: any) {
-          console.error("Falha ao recriar perfil:", e?.response?.status, e?.response?.data ?? e?.message);
-          Alert.alert(
-            "Perfil não encontrado",
-            `Não foi possível criar o perfil no servidor.\nStatus: ${e?.response?.status ?? "sem resposta"}\n${JSON.stringify(e?.response?.data ?? e?.message)}`
-          );
-          setUsuario({ name: nome, email: u?.email ?? "", plan: "free", plan_expires_at: null });
+          if (await jaPediuPermissoes()) return;
+          const e = await verificarPermissoes();
+          if (e.falta.includes("localizacao") || e.falta.includes("bluetoothPermissao")) router.push("/permissoes" as any);
+          else await marcarPedidoPermissoes();
+        } catch {}
+      })
+      .catch((err) => {
+        console.error("Erro ao carregar /auth/me:", err?.response?.status, err?.response?.data ?? err?.message);
+        if (err?.response?.status === 404) {
+          router.replace("/completar-cadastro" as any);
+          return;
         }
+        const u = auth.currentUser;
+        setUsuario({
+          name: u?.displayName || u?.email?.split("@")[0] || "Usuário",
+          email: u?.email ?? "",
+          plan: "free",
+          plan_expires_at: null,
+        });
       });
 
     // Card de "Dispositivos" usa o /devices direto — mesmo endpoint que

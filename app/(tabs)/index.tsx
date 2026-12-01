@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Image } from "react-native";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/services/firebase";
+import { useI18n } from "@/contexts/i18n";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
@@ -18,9 +19,16 @@ const { height } = Dimensions.get("window");
 export default function Home() {
   const router = useRouter();
 
+  const { loadPhotoForUser } = useI18n();
+  const carregarFoto = useRef(loadPhotoForUser);
+  carregarFoto.current = loadPhotoForUser;
+
   useEffect(() => {
     const cancelar = onAuthStateChanged(auth, (user) => {
-      if (user) router.replace("/(tabs)/dashboard");
+      if (user) {
+        carregarFoto.current(user.uid);
+        router.replace("/(tabs)/dashboard");
+      }
     });
     return cancelar;
   }, [router]);

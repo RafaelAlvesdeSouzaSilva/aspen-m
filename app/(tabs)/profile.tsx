@@ -90,7 +90,11 @@ export default function Perfil() {
       setNome(u.name ?? "");
       setTelefone(u.phone ? formatPhone(u.phone) : "");
       setCpf(u.cpf ? formatCpf(u.cpf) : "");
-    } catch {
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        router.replace("/completar-cadastro" as any);
+        return;
+      }
       Alert.alert(t("error"), t("profileError"));
     } finally {
       setCarregando(false);
@@ -120,7 +124,7 @@ export default function Perfil() {
       const atualizado = res.data?.data?.user;
       if (atualizado) setUsuario(atualizado);
       Alert.alert(t("success"), t("profileSaved"));
-    } catch { Alert.alert(t("error"), t("profileError")); }
+    } catch (err: any) { Alert.alert(t("error"), err?.response?.data?.message ?? t("profileError")); }
     finally { setSalvando(false); }
   }
 

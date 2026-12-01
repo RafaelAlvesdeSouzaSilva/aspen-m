@@ -4,6 +4,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import Header from "@/components/Header";
 import { useI18n } from "@/contexts/i18n";
+import AvisoPermissoes from "@/components/aviso-permissoes";
+import { usePermissoesAspen } from "@/services/permissoes";
 import {
   listarAspenKeysPareadas, calcularStatus, STATUS_INFO,
   type AspenKeyPareada,
@@ -28,6 +30,7 @@ function formatarAtualizada(timestamp: string | undefined) {
 export default function AspenKeys() {
   const router = useRouter();
   const { colors } = useI18n();
+  const { estado: perm } = usePermissoesAspen();
 
   const [chaves, setChaves] = useState<AspenKeyPareada[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -126,6 +129,7 @@ export default function AspenKeys() {
         )}
       </View>
       <View style={{ height: 32 }} />
+      <AvisoPermissoes estado={perm} />
     </ScrollView>
   );
 }

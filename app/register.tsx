@@ -14,9 +14,13 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
+import { createUserWithEmailAndPassword, sendEmailVerification, updateProfile } from "firebase/auth";
 import { auth } from "@/services/firebase";
-import api from "@/services/api";
+import CampoCadastro from "@/components/campo-cadastro";
+import {
+  calcularIdade, dataParaISO, enviarPerfil, erroSenha, formatarCPF,
+  formatarData, formatarTelefone, mensagemErroServidor, validarPerfil,
+} from "@/services/cadastro";
 
 function traduzirErroFirebase(codigo: string) {
   switch (codigo) {
@@ -27,7 +31,7 @@ function traduzirErroFirebase(codigo: string) {
     case "auth/weak-password":
       return "Senha muito fraca. Use pelo menos 6 caracteres.";
     case "auth/password-does-not-meet-requirements":
-      return "A senha não atende aos requisitos de segurança. Use pelo menos 8 caracteres com letra maiúscula, minúscula, número e símbolo (ex.: @ # !).";
+      return "A senha não atende aos requisitos de segurança. Use 10 caracteres ou mais, com maiúscula, minúscula, número e símbolo (ex.: @ # !).";
     case "auth/network-request-failed":
       return "Sem conexão com a internet. Confira o Wi-Fi ou os dados móveis.";
     case "auth/too-many-requests":
@@ -43,55 +47,52 @@ export default function Register() {
   const router = useRouter();
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [nascimento, setNascimento] = useState("");
+  const [telefone, setTelefone] = useState("");
+  const [cpfResponsavel, setCpfResponsavel] = useState("");
   const [senha, setSenha] = useState("");
   const [confirmar, setConfirmar] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [mostrarConfirmar, setMostrarConfirmar] = useState(false);
   const [aceito, setAceito] = useState(false);
   const [carregando, setCarregando] = useState(false);
+  const [erros, setErros] = useState<Record<string, string>>({});
+
+  const iso = dataParaISO(nascimento);
+  const idade = iso ? calcularIdade(iso) : null;
+  const menor = idade !== null && idade >= 4 && idade < 18;
 
   const handleCadastro = async () => {
-    if (!nome || !email || !senha || !confirmar) {
-      Alert.alert("Atenção", "Preencha todos os campos.");
-      return;
-    }
-    if (senha.length < 8) {
-      Alert.alert("Atenção", "A senha deve ter pelo menos 8 caracteres.");
-      return;
-    }
-    if (senha !== confirmar) {
-      Alert.alert("Atenção", "As senhas não coincidem.");
-      return;
-    }
-    if (!aceito) {
-      Alert.alert("Atenção", "Aceite os termos de uso para continuar.");
+    const novos: Record<string, string> = {};
+    if (nome.trim().length < 3) novos.nome = "Informe seu nome completo.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) novos.email = "E-mail inválido.";
+    const dados = { cpf, telefone, nascimento, cpfResponsavel };
+    Object.assign(novos, validarPerfil(dados).erros);
+    const es = erroSenha(senha);
+    if (es) novos.senha = es;
+    if (senha !== confirmar) novos.confirmar = "As senhas não coincidem.";
+    setErros(novos);
+    if (Object.keys(novos).length > 0) {
+      Alert.alert("Atenção", "Corrija os campos destacados para continuar.");
       return;
     }
 
     setCarregando(true);
+    let credential: Awaited<ReturnType<typeof createUserWithEmailAndPassword>> | null = null;
     try {
-      const credential = await createUserWithEmailAndPassword(auth, email, senha);
-      await updateProfile(credential.user, { displayName: nome });
-
-// Pega o token direto do credential, sem depender do auth.currentUser
+      credential = await createUserWithEmailAndPassword(auth, email.trim(), senha);
+      await updateProfile(credential.user, { displayName: nome.trim() });
       const token = await credential.user.getIdToken();
-console.log("TOKEN:", token ? "ok" : "vazio");
-try {
-  const res = await api.post("/auth/sync-profile", { name: nome }, {
-    headers: { Authorization: `Bearer ${token}` }
-  });
-  console.log("SYNC-PROFILE RESPOSTA:", JSON.stringify(res.data));
-} catch (syncErr: any) {
-  console.log("SYNC-PROFILE ERRO:", syncErr?.response?.data, syncErr?.message);
-  Alert.alert(
-    "Perfil não criado",
-    `Sua conta foi criada, mas o perfil não foi salvo no servidor.\nStatus: ${syncErr?.response?.status ?? "sem resposta"}\n${JSON.stringify(syncErr?.response?.data ?? syncErr?.message)}`
-  );
-}
-
-      Alert.alert("Sucesso!", "Conta criada com sucesso!", [
-        { text: "OK", onPress: () => router.replace("/(tabs)/dashboard") },
-      ]);
+      try {
+        await enviarPerfil(nome.trim(), dados, token);
+      } catch (syncErr: any) {
+        await credential.user.delete().catch(() => {});
+        Alert.alert("Não foi possível criar a conta", mensagemErroServidor(syncErr));
+        return;
+      }
+      await sendEmailVerification(credential.user).catch(() => {});
+      router.replace("/confirmar-email" as any);
     } catch (err: any) {
       if (err.code === "auth/email-already-in-use") {
         Alert.alert(
@@ -104,9 +105,7 @@ try {
         );
         return;
       }
-      console.log("CADASTRO ERRO:", err?.code, err?.message);
-      const msg = traduzirErroFirebase(err.code);
-      Alert.alert("Erro", msg);
+      Alert.alert("Erro", traduzirErroFirebase(err.code));
     } finally {
       setCarregando(false);
     }
@@ -145,64 +144,94 @@ try {
           <Text style={styles.formTitle}>Criar conta</Text>
           <Text style={styles.formSub}>Preencha os dados abaixo para começar.</Text>
 
-          <Text style={styles.label}>Nome completo *</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="person-outline" size={16} color="#94A3B8" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Seu nome completo"
-              placeholderTextColor="#94A3B8"
-              value={nome}
-              onChangeText={setNome}
+          <CampoCadastro
+            label="Nome completo *"
+            icone="person-outline"
+            placeholder="Seu nome completo"
+            value={nome}
+            onChangeText={setNome}
+            erro={erros.nome}
+          />
+          <CampoCadastro
+            label="E-mail *"
+            icone="mail-outline"
+            placeholder="seu@email.com"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            value={email}
+            onChangeText={setEmail}
+            erro={erros.email}
+          />
+          <CampoCadastro
+            label="CPF *"
+            icone="card-outline"
+            placeholder="000.000.000-00"
+            keyboardType="number-pad"
+            value={cpf}
+            onChangeText={(v) => setCpf(formatarCPF(v))}
+            erro={erros.cpf}
+          />
+          <CampoCadastro
+            label="Data de nascimento *"
+            icone="calendar-outline"
+            placeholder="dd/mm/aaaa"
+            keyboardType="number-pad"
+            value={nascimento}
+            onChangeText={(v) => setNascimento(formatarData(v))}
+            erro={erros.nascimento}
+          />
+          <CampoCadastro
+            label="Telefone *"
+            icone="call-outline"
+            prefixo="+55"
+            placeholder="(11) 99999-9999"
+            keyboardType="phone-pad"
+            value={telefone}
+            onChangeText={(v) => setTelefone(formatarTelefone(v))}
+            erro={erros.telefone}
+          />
+          {menor && (
+            <CampoCadastro
+              label="CPF do responsável *"
+              icone="people-outline"
+              placeholder="000.000.000-00"
+              keyboardType="number-pad"
+              value={cpfResponsavel}
+              onChangeText={(v) => setCpfResponsavel(formatarCPF(v))}
+              erro={erros.cpfResponsavel}
             />
-          </View>
-
-          <Text style={styles.label}>E-mail *</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="mail-outline" size={16} color="#94A3B8" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="seu@email.com"
-              placeholderTextColor="#94A3B8"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              value={email}
-              onChangeText={setEmail}
-            />
-          </View>
-
-          <Text style={styles.label}>Senha *</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="lock-closed-outline" size={16} color="#94A3B8" style={styles.inputIcon} />
-            <TextInput
-              style={[styles.input, { flex: 1 }]}
-              placeholder="Mínimo 8 caracteres"
-              placeholderTextColor="#94A3B8"
-              secureTextEntry={!mostrarSenha}
-              value={senha}
-              onChangeText={setSenha}
-            />
-            <TouchableOpacity onPress={() => setMostrarSenha(!mostrarSenha)}>
-              <Ionicons name={mostrarSenha ? "eye-off-outline" : "eye-outline"} size={16} color="#94A3B8" />
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.hint}>Use pelo menos 8 caracteres com letras e números.</Text>
-
-          <Text style={styles.label}>Confirmar senha *</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="lock-closed-outline" size={16} color="#94A3B8" style={styles.inputIcon} />
-            <TextInput
-              style={[styles.input, { flex: 1 }]}
-              placeholder="Repita a senha"
-              placeholderTextColor="#94A3B8"
-              secureTextEntry={!mostrarConfirmar}
-              value={confirmar}
-              onChangeText={setConfirmar}
-            />
-            <TouchableOpacity onPress={() => setMostrarConfirmar(!mostrarConfirmar)}>
-              <Ionicons name={mostrarConfirmar ? "eye-off-outline" : "eye-outline"} size={16} color="#94A3B8" />
-            </TouchableOpacity>
-          </View>
+          )}
+          <CampoCadastro
+            label="Senha *"
+            icone="lock-closed-outline"
+            placeholder="Mínimo 10 caracteres"
+            secureTextEntry={!mostrarSenha}
+            autoCapitalize="none"
+            value={senha}
+            onChangeText={setSenha}
+            erro={erros.senha}
+            direita={
+              <TouchableOpacity onPress={() => setMostrarSenha(!mostrarSenha)}>
+                <Ionicons name={mostrarSenha ? "eye-off-outline" : "eye-outline"} size={16} color="#94A3B8" />
+              </TouchableOpacity>
+            }
+          />
+          <Text style={styles.hint}>Mínimo 10 caracteres com maiúscula, minúscula, número e símbolo. Evite sequências e senhas comuns.</Text>
+          <CampoCadastro
+            label="Confirmar senha *"
+            icone="lock-closed-outline"
+            placeholder="Repita a senha"
+            secureTextEntry={!mostrarConfirmar}
+            autoCapitalize="none"
+            value={confirmar}
+            onChangeText={setConfirmar}
+            erro={erros.confirmar}
+            direita={
+              <TouchableOpacity onPress={() => setMostrarConfirmar(!mostrarConfirmar)}>
+                <Ionicons name={mostrarConfirmar ? "eye-off-outline" : "eye-outline"} size={16} color="#94A3B8" />
+              </TouchableOpacity>
+            }
+          />
 
           <View style={styles.checkboxRow}>
             <TouchableOpacity
@@ -285,7 +314,7 @@ const styles = StyleSheet.create({
   },
   inputIcon: { marginRight: 8 },
   input: { flex: 1, fontSize: 14, color: "#0f172a" },
-  hint: { fontSize: 11, color: "#94a3b8", marginTop: -10, marginBottom: 14 },
+  hint: { fontSize: 11, color: "#94a3b8", marginTop: -8, marginBottom: 14 },
   checkboxRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, marginBottom: 20 },
   checkbox: {
     width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: "#cbd5e1",

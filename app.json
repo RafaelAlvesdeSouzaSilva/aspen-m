@@ -43,6 +43,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./plugins/with-hce",
       "expo-router",
       "expo-font",
       "expo-local-authentication",

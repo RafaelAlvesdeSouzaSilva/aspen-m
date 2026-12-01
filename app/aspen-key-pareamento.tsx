@@ -6,6 +6,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useI18n } from "@/contexts/i18n";
 import { useScanAspenKeys, type AspenKeyEncontrada } from "@/services/ble";
+import AvisoPermissoes from "@/components/aviso-permissoes";
+import { usePermissoesAspen } from "@/services/permissoes";
 import { listarAspenKeysPareadas, parearAspenKey, type ModeloAspenKey } from "@/services/aspen-keys-local";
 
 const TEAL = "#0b6b6b";
@@ -23,7 +25,9 @@ function forcaSinal(rssi: number | null): { barras: number; label: string } {
 
 export default function AspenKeyPareamento() {
   const router = useRouter();
-  const { colors } = useI18n();
+  const { colors, t } = useI18n();
+  const tr = (k: string) => t(k as any);
+  const { estado: perm } = usePermissoesAspen();
   const { escaneando, encontradas, erro, iniciar, parar } = useScanAspenKeys();
 
   const [modalModelo, setModalModelo] = useState<AspenKeyEncontrada | null>(null);
@@ -38,10 +42,10 @@ export default function AspenKeyPareamento() {
     encontradas.length === 1 && idsPareados.length === 0 ? encontradas[0] : null;
 
   useEffect(() => {
-    iniciar();
+    if (perm.pronto) iniciar();
     return () => parar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [perm.pronto]);
 
   async function confirmarPareamento(modelo: ModeloAspenKey) {
     if (!modalModelo) return;
@@ -50,9 +54,7 @@ export default function AspenKeyPareamento() {
       await parearAspenKey(modalModelo.id, modalModelo.nome, modelo);
       setModalModelo(null);
       parar();
-      Alert.alert("Pareada!", "Sua Aspen Key foi adicionada à sua lista.", [
-        { text: "OK", onPress: () => router.back() },
-      ]);
+      router.replace({ pathname: "/aspen-key-detalhe" as any, params: { id: modalModelo.id } });
     } catch {
       Alert.alert("Erro", "Não foi possível parear essa Aspen Key. Tente novamente.");
     } finally {
@@ -133,6 +135,8 @@ export default function AspenKeyPareamento() {
       </View>
 
       {/* Modal escolher modelo */}
+      <AvisoPermissoes estado={perm} />
+
       <Modal visible={!!modalModelo} transparent animationType="fade" onRequestClose={() => setModalModelo(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
@@ -146,7 +150,7 @@ export default function AspenKeyPareamento() {
               disabled={pareando}
             >
               <Text style={styles.btnModeloText}>Aspen Key Lite</Text>
-              <Text style={styles.btnModeloDesc}>Localização manual (você confirma quando está perto)</Text>
+              <Text style={styles.btnModeloDesc}>{tr("modeloLiteDesc")}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.btnModelo}
@@ -154,7 +158,7 @@ export default function AspenKeyPareamento() {
               disabled={pareando}
             >
               <Text style={styles.btnModeloText}>Aspen Key Pro</Text>
-              <Text style={styles.btnModeloDesc}>Localização automática por proximidade</Text>
+              <Text style={styles.btnModeloDesc}>{tr("modeloProDesc")}</Text>
             </TouchableOpacity>
             {pareando
               ? <ActivityIndicator color={TEAL} style={{ marginTop: 12 }} />

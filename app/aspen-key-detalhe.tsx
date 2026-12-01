@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, ScrollView,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 // ATENÇÃO DE VERSÃO: o app está com newArchEnabled: false (confirmado no
 // prompt de revisão do Aspen Network). A partir da v11, o
@@ -19,7 +19,12 @@ import {
   listarAspenKeysPareadas, atualizarLocalizacaoAspenKey, removerAspenKey, vincularApiDevice,
   calcularStatus, STATUS_INFO, type AspenKeyPareada,
 } from "@/services/aspen-keys-local";
-import { useRastreioAspenKey, textoVisto } from "@/services/aspen-key-tracker";
+import {
+  useRastreioAspenKey, textoVisto, faixaDistancia, chaveErroEnvio, classificarErroEnvio, salvarRssiRef,
+} from "@/services/aspen-key-tracker";
+import AvisoPermissoes from "@/components/aviso-permissoes";
+import { usePermissoesAspen } from "@/services/permissoes";
+import { listarLitesDaConta, vincularAutomatico } from "@/services/vinculo";
 
 const TEAL = "#0b6b6b";
 
@@ -59,7 +64,21 @@ type DeviceApi = { id: string; name: string };
 export default function AspenKeyDetalhe() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors } = useI18n();
+  const { colors, t } = useI18n();
+  const tr = (k: string) => t(k as any);
+  const { estado: perm } = usePermissoesAspen();
+  const [calibrando, setCalibrando] = useState(false);
+  const [focado, setFocado] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => setFocado(true), 800);
+      return () => {
+        clearTimeout(timer);
+        setFocado(false);
+      };
+    }, []),
+  );
+  const autoVinculoTentado = useRef(false);
 
   const [chave, setChave] = useState<AspenKeyPareada | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -82,22 +101,32 @@ export default function AspenKeyDetalhe() {
   }
 
   // Rastreio em primeiro plano: só roda com esta tela aberta (demonstração, sem BLE em segundo plano).
-  const rastreio = useRastreioAspenKey(chave, chave?.modelo === "aspenkey_lite", () => carregar(false));
+  const rastreio = useRastreioAspenKey(chave, chave?.modelo === "aspenkey_lite" && perm.pronto && focado, () => carregar(false));
+
+  useEffect(() => {
+    if (!chave || chave.modelo !== "aspenkey_lite" || chave.apiDeviceId || autoVinculoTentado.current) return;
+    autoVinculoTentado.current = true;
+    vincularAutomatico(chave.id).then((r) => {
+      if (r.status === "vinculado") {
+        carregar(false);
+        return;
+      }
+      if (r.status === "escolher") setDevicesApi(r.opcoes);
+      if (r.status === "nenhuma") setDevicesApi([]);
+      if (r.status === "erro") setErroApi(tr("vincFalhou"));
+      setMostrarVinculo(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chave?.id, chave?.apiDeviceId]);
 
   async function abrirVinculo() {
     setMostrarVinculo(true);
     setCarregandoApi(true);
     setErroApi(null);
     try {
-      const res = await api.get("/devices");
-      const lista: any[] = res.data?.data?.devices ?? res.data?.devices ?? (Array.isArray(res.data) ? res.data : []);
-      setDevicesApi(
-        lista
-          .filter((d) => d.kind === "hardware" && d.model === "aspenkey_lite")
-          .map((d) => ({ id: String(d.id), name: d.name })),
-      );
+      setDevicesApi(await listarLitesDaConta());
     } catch {
-      setErroApi("Não foi possível carregar suas Aspen Keys do Aspen Core.");
+      setErroApi(tr("vincFalhou"));
     } finally {
       setCarregandoApi(false);
     }
@@ -112,26 +141,64 @@ export default function AspenKeyDetalhe() {
 
   async function marcarComoPerto() {
     if (!chave) return;
+    const faltaLoc = perm.falta.filter((f) => f === "localizacao" || f === "gpsDesligado");
+    if (faltaLoc.length > 0) {
+      Alert.alert(tr("permAvisoTitulo"), faltaLoc.map((f) => tr(`perm_${f}`)).join("\n"));
+      return;
+    }
     setAtualizandoLocal(true);
     try {
-      const permissao = await Location.requestForegroundPermissionsAsync();
-      if (!permissao.granted) {
-        Alert.alert("Permissão necessária", "Ative a permissão de localização para usar este botão.");
-        return;
-      }
       const posicao = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const accuracy = Math.round(Math.min(10000, Math.max(0, posicao.coords.accuracy ?? 0)) * 10) / 10;
       await atualizarLocalizacaoAspenKey(chave.id, {
         lat: posicao.coords.latitude,
         lng: posicao.coords.longitude,
-        precisao: posicao.coords.accuracy,
+        precisao: accuracy,
         timestamp: new Date().toISOString(),
       });
-      await carregar();
+      if (!chave.apiDeviceId) {
+        Alert.alert(tr("success"), tr("manualLocal"));
+      } else {
+        try {
+          await api.post(`/devices/${chave.apiDeviceId}/location`, {
+            lat: posicao.coords.latitude,
+            lng: posicao.coords.longitude,
+            accuracy,
+            origin: "phone_manual",
+          });
+          Alert.alert(tr("success"), tr("manualOk"));
+        } catch (e: any) {
+          const c = classificarErroEnvio(e);
+          Alert.alert(tr("error"), `${tr(chaveErroEnvio(c.codigo))}${c.detalhe ? `\n${c.detalhe}` : ""}`);
+        }
+      }
+      await carregar(false);
     } catch {
       Alert.alert("Erro", "Não foi possível obter sua localização atual.");
     } finally {
       setAtualizandoLocal(false);
     }
+  }
+
+  function calibrar() {
+    Alert.alert(tr("calibrarBtn"), tr("calibrarMsg"), [
+      { text: tr("cancel"), style: "cancel" },
+      {
+        text: tr("confirm"),
+        onPress: async () => {
+          setCalibrando(true);
+          const valor = await rastreio.calibrar();
+          setCalibrando(false);
+          if (valor == null) Alert.alert(tr("error"), tr("calibrarFalha"));
+          else Alert.alert(tr("success"), tr("calibrarOk").replace("{valor}", String(Math.round(valor))));
+        },
+      },
+    ]);
+  }
+
+  async function restaurarPadraoCalibracao() {
+    await salvarRssiRef(null);
+    Alert.alert(tr("success"), tr("calibrarPadrao"));
   }
 
   function confirmarRemocao() {
@@ -170,6 +237,24 @@ export default function AspenKeyDetalhe() {
   const status = calcularStatus(chave.ultimaLocalizacao);
   const st = STATUS_INFO[status];
   const ehLite = chave.modelo === "aspenkey_lite";
+  const faltaPerm = perm.falta.includes("localizacao") || perm.falta.includes("bluetoothPermissao");
+  const tituloRastreio = faltaPerm
+    ? tr("rastSemPerm")
+    : perm.falta.includes("bluetoothDesligado")
+      ? tr("rastBtOff")
+      : perm.falta.includes("gpsDesligado")
+        ? tr("perm_gpsDesligado")
+        : rastreio.visivelAgora
+          ? `${tr("rastVista")} · ${textoVisto(rastreio.ultimaVisaoEm, rastreio.agora)}`
+          : rastreio.ultimaVisaoEm
+            ? textoVisto(rastreio.ultimaVisaoEm, rastreio.agora)
+            : tr("rastProcurando");
+  const envio = rastreio.ultimoEnvio;
+  const textoEnvio = !envio
+    ? tr("rastAindaNao")
+    : envio.ok
+      ? tr("rastEnviadoEm").replace("{hora}", new Date(envio.em).toLocaleTimeString("pt-BR"))
+      : `${tr("rastEnvioFalhou")}: ${tr(chaveErroEnvio(envio.codigo ?? "outro"))}${envio.detalhe ? ` (${envio.detalhe})` : ""}`;
 
   return (
     <ScrollView style={[styles.container, { backgroundColor: colors.bg }]}>
@@ -197,17 +282,16 @@ export default function AspenKeyDetalhe() {
         <View style={[styles.liveCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.liveLinha}>
             <View style={[styles.liveDot, { backgroundColor: rastreio.visivelAgora ? "#16a34a" : "#94a3b8" }]} />
-            <Text style={[styles.liveTitulo, { color: colors.text }]}>{textoVisto(rastreio.ultimaVisaoEm, rastreio.agora)}</Text>
-            {rastreio.visivelAgora && rastreio.distanciaM != null && (
-              <Text style={[styles.liveDist, { color: TEAL }]}>~{Math.round(rastreio.distanciaM)} m</Text>
-            )}
+            <Text style={[styles.liveTitulo, { color: colors.text }]}>{tituloRastreio}</Text>
           </View>
-          <Text style={[styles.liveSub, { color: colors.textMuted }]}>
-            {rastreio.visivelAgora
-              ? "Registrando a posição do seu celular a cada 15 s enquanto esta tela estiver aberta."
-              : "Deixe a Aspen Key ligada por perto e mantenha esta tela aberta para detectá-la."}
-          </Text>
-          {rastreio.erro && <Text style={styles.liveErro}>{rastreio.erro}</Text>}
+          {rastreio.visivelAgora && rastreio.rssiAtual != null && rastreio.distanciaM != null && (
+            <Text style={[styles.liveDist, { color: TEAL }]}>
+              {`${rastreio.rssiAtual} dBm · ~${Math.round(rastreio.distanciaM)} m · ${tr(faixaDistancia(rastreio.distanciaM))}`}
+            </Text>
+          )}
+          <Text style={[styles.liveSub, { color: envio && !envio.ok ? "#ef4444" : colors.textMuted }]}>{textoEnvio}</Text>
+          {rastreio.erroScan && <Text style={styles.liveErro}>{rastreio.erroScan}</Text>}
+
           <View style={styles.vinculoLinha}>
             <Ionicons name={chave.apiDeviceId ? "cloud-done-outline" : "cloud-offline-outline"} size={16} color={chave.apiDeviceId ? TEAL : colors.textMuted} />
             <Text style={[styles.vinculoTexto, { color: colors.textSec }]}>
@@ -222,17 +306,23 @@ export default function AspenKeyDetalhe() {
               {carregandoApi ? (
                 <ActivityIndicator color={TEAL} />
               ) : erroApi ? (
-                <Text style={styles.liveErro}>{erroApi}</Text>
-              ) : devicesApi.length === 0 ? (
-                <Text style={[styles.liveSub, { color: colors.textMuted }]}>
-                  Nenhuma Aspen Key Lite encontrada na sua conta. Crie uma no site, em Dispositivos, e volte aqui.
-                </Text>
-              ) : (
-                devicesApi.map((d) => (
-                  <TouchableOpacity key={d.id} style={[styles.vinculoItem, { borderColor: colors.border }]} onPress={() => escolherApiDevice(d.id)}>
-                    <Text style={[styles.vinculoItemTexto, { color: colors.text }]}>{d.name}</Text>
+                <>
+                  <Text style={styles.liveErro}>{erroApi}</Text>
+                  <TouchableOpacity onPress={abrirVinculo}>
+                    <Text style={styles.vinculoAcao}>{tr("vincTentar")}</Text>
                   </TouchableOpacity>
-                ))
+                </>
+              ) : devicesApi.length === 0 ? (
+                <Text style={[styles.liveSub, { color: colors.textMuted }]}>{tr("vincNenhuma")}</Text>
+              ) : (
+                <>
+                  <Text style={[styles.liveSub, { color: colors.textMuted }]}>{tr("vincEscolha")}</Text>
+                  {devicesApi.map((d) => (
+                    <TouchableOpacity key={d.id} style={[styles.vinculoItem, { borderColor: colors.border }]} onPress={() => escolherApiDevice(d.id)}>
+                      <Text style={[styles.vinculoItemTexto, { color: colors.text }]}>{d.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </>
               )}
               {chave.apiDeviceId && (
                 <TouchableOpacity onPress={() => escolherApiDevice(null)}>
@@ -240,10 +330,23 @@ export default function AspenKeyDetalhe() {
                 </TouchableOpacity>
               )}
               <TouchableOpacity onPress={() => setMostrarVinculo(false)}>
-                <Text style={[styles.vinculoDesvincular, { color: colors.textSec }]}>Fechar</Text>
+                <Text style={[styles.vinculoDesvincular, { color: colors.textSec }]}>{tr("close")}</Text>
               </TouchableOpacity>
             </View>
           )}
+
+          <View style={styles.vinculoLinha}>
+            <Ionicons name="speedometer-outline" size={16} color={colors.textMuted} />
+            <Text style={[styles.vinculoTexto, { color: colors.textSec }]}>{tr("calibrarBtn")}</Text>
+            <TouchableOpacity onPress={calibrar} disabled={calibrando || !rastreio.visivelAgora}>
+              <Text style={[styles.vinculoAcao, (calibrando || !rastreio.visivelAgora) && { opacity: 0.4 }]}>
+                {calibrando ? "…" : tr("confirm")}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={restaurarPadraoCalibracao}>
+              <Text style={[styles.vinculoAcao, { color: colors.textMuted }]}>{tr("calibrarPadrao")}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
@@ -306,11 +409,28 @@ export default function AspenKeyDetalhe() {
         </TouchableOpacity>
       )}
       {ehLite && (
-        <Text style={[styles.avisoLite, { color: colors.textMuted }]}>
-          Modelo Lite: a localização é atualizada manualmente, usando o GPS do seu celular como substituto
-          da detecção automática por Bluetooth — a detecção automática é uma etapa futura.
-        </Text>
+        <TouchableOpacity
+          style={[styles.btnPerto, { backgroundColor: "#1d4ed8", marginTop: 10 }]}
+          onPress={() => router.push({ pathname: "/radar" as any, params: { id: chave.id } })}
+        >
+          <Ionicons name="radio-outline" size={18} color="white" />
+          <Text style={styles.btnPertoText}>Procurar minha chave</Text>
+        </TouchableOpacity>
       )}
+      {ehLite && (
+        <TouchableOpacity
+          style={[styles.btnPerto, { backgroundColor: "#0f766e", marginTop: 10 }]}
+          onPress={() => router.push("/confirmar-presenca" as any)}
+        >
+          <Ionicons name="wifi-outline" size={18} color="white" />
+          <Text style={styles.btnPertoText}>Confirmar presença (NFC)</Text>
+        </TouchableOpacity>
+      )}
+      {ehLite && (
+        <Text style={[styles.avisoLite, { color: colors.textMuted }]}>{tr("avisoLiteRodape")}</Text>
+      )}
+
+      <AvisoPermissoes estado={perm} />
 
       <View style={{ height: 32 }} />
     </ScrollView>

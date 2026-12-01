@@ -1,0 +1,14 @@
+diff --git a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java b/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java
+index f666c0f..ba91a1e 100644
+--- a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java
++++ b/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java
+@@ -57,6 +57,8 @@ public class CardService extends HostApduService {
+     @Override
+     public void onDeactivated(int reason) {
+       Log.d(TAG, "Finishing service: " + reason);
+-      this.currentHCEApplication.onDestroy(reason);
++      if (this.currentHCEApplication != null) {
++        this.currentHCEApplication.onDestroy(reason);
++      }
+     }
+ }

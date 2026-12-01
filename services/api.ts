@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { router } from 'expo-router';
 import { auth } from './firebase';
 
 // Trocado de aspen-api-crqt.onrender.com pra esse: aquele backend
@@ -32,5 +33,21 @@ api.interceptors.request.use(async (config) => {
   }
   return config;
 });
+
+let redirecionandoVerificacao = false;
+
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const status = error?.response?.status;
+    const msg: string = error?.response?.data?.message ?? '';
+    if (status === 403 && msg.includes('Confirme seu e-mail') && !redirecionandoVerificacao) {
+      redirecionandoVerificacao = true;
+      router.replace('/confirmar-email' as any);
+      setTimeout(() => { redirecionandoVerificacao = false; }, 4000);
+    }
+    return Promise.reject(error);
+  }
+);
 
 export default api;
