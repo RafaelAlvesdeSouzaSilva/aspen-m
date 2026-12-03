@@ -1,17 +1,26 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  Animated, Image,
+  Animated, AppState, Image,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as LocalAuthentication from "expo-local-authentication";
-import NfcManager, { NfcTech } from "react-native-nfc-manager";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useRouter } from "expo-router";
 import { useI18n } from "@/contexts/i18n";
+import { abrirConfiguracoesNfc, iniciarSessaoHCE, pararSessaoHCE, type ErroHCE } from "@/services/nfc-hce";
 
 const TEAL = "#0b6b6b";
+const JANELA_S = 30;
+const TAG_KEEP_AWAKE = "aspen-desbloqueio";
 
-type Etapa = "aguardando_nfc" | "aguardando_bio" | "sucesso" | "erro";
+type Etapa = "aguardando_bio" | "aguardando_nfc" | "sucesso" | "erro";
+
+const MSG_ERRO_NFC: Record<ErroHCE, string> = {
+  naoSuportado: "NFC indisponível neste dispositivo.",
+  nfcDesligado: "O NFC está desligado. Ligue-o nas configurações e tente de novo.",
+  falha: "Não foi possível ativar o NFC. Tente novamente.",
+};
 
 export default function Desbloqueio() {
   const router = useRouter();
@@ -21,9 +30,31 @@ export default function Desbloqueio() {
     ? require("@/assets/images/logo-icone.png")
     : require("@/assets/images/logo-alt.png");
 
-  const [etapa, setEtapa] = useState<Etapa>("aguardando_nfc");
-  const [mensagem, setMensagem] = useState("Aproxime seu celular do dispositivo");
-  const pulseAnim = new Animated.Value(1);
+  const [etapa, setEtapa] = useState<Etapa>("aguardando_bio");
+  const [mensagem, setMensagem] = useState("Confirme sua identidade");
+  const [erroNfc, setErroNfc] = useState<ErroHCE | null>(null);
+  const [segundos, setSegundos] = useState(JANELA_S);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const etapaRef = useRef<Etapa>("aguardando_bio");
+  const fluxoRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const redirectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const mudarEtapa = (e: Etapa) => {
+    etapaRef.current = e;
+    setEtapa(e);
+  };
+
+  const pararTimer = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+  };
+
+  const encerrarJanela = useCallback(async () => {
+    fluxoRef.current += 1;
+    pararTimer();
+    await pararSessaoHCE();
+  }, []);
 
   useEffect(() => {
     const pulse = Animated.loop(
@@ -34,48 +65,33 @@ export default function Desbloqueio() {
     );
     pulse.start();
     return () => pulse.stop();
-  }, []);
+  }, [pulseAnim]);
 
   useEffect(() => {
-    iniciarNFC();
-    return () => { NfcManager.cancelTechnologyRequest().catch(() => {}); };
-  }, []);
+    if (etapa !== "aguardando_nfc") return;
+    activateKeepAwakeAsync(TAG_KEEP_AWAKE).catch(() => {});
+    return () => {
+      deactivateKeepAwake(TAG_KEEP_AWAKE).catch(() => {});
+    };
+  }, [etapa]);
 
-  const iniciarNFC = async () => {
-    try {
-      const suportado = await NfcManager.isSupported();
-      if (!suportado) {
-        setMensagem("NFC não disponível neste dispositivo");
-        return;
-      }
-      await NfcManager.start();
-      setEtapa("aguardando_nfc");
-      setMensagem("Aproxime seu celular do dispositivo");
-      await NfcManager.requestTechnology(NfcTech.Ndef);
-      const tag = await NfcManager.getTag();
-      if (tag) {
-        await NfcManager.cancelTechnologyRequest();
-        await pedirBiometria();
-      }
-    } catch {
-      NfcManager.cancelTechnologyRequest().catch(() => {});
-      if (etapa !== "sucesso") {
-        setEtapa("aguardando_nfc");
-        setMensagem("Aproxime seu celular do dispositivo");
-      }
-    }
-  };
+  const liberar = useCallback(async (texto: string) => {
+    await encerrarJanela();
+    mudarEtapa("sucesso");
+    setMensagem(texto);
+    redirectRef.current = setTimeout(() => { router.replace("/(tabs)/dashboard"); }, 2000);
+  }, [encerrarJanela, router]);
 
-  const pedirBiometria = async () => {
-    setEtapa("aguardando_bio");
+  const pedirBiometria = async (): Promise<boolean> => {
+    mudarEtapa("aguardando_bio");
     setMensagem("Confirme sua identidade");
     try {
       const bioDisponivel = await LocalAuthentication.hasHardwareAsync();
       const bioRegistrada = await LocalAuthentication.isEnrolledAsync();
       if (!bioDisponivel || !bioRegistrada) {
-        setEtapa("erro");
+        mudarEtapa("erro");
         setMensagem("Biometria não configurada no dispositivo");
-        return;
+        return false;
       }
       const resultado = await LocalAuthentication.authenticateAsync({
         promptMessage: "Confirme sua identidade para liberar o acesso",
@@ -83,24 +99,93 @@ export default function Desbloqueio() {
         cancelLabel: "Cancelar",
         disableDeviceFallback: false,
       });
-      if (resultado.success) {
-        setEtapa("sucesso");
-        setMensagem("Acesso liberado com sucesso!");
-        setTimeout(() => { router.replace("/(tabs)/dashboard"); }, 2000);
-      } else {
-        setEtapa("erro");
+      if (!resultado.success) {
+        mudarEtapa("erro");
         setMensagem("Biometria não reconhecida. Tente novamente.");
+        return false;
       }
+      return true;
     } catch {
-      setEtapa("erro");
+      mudarEtapa("erro");
       setMensagem("Erro ao verificar biometria.");
+      return false;
     }
   };
 
+  const abrirJanelaNfc = async (meu: number) => {
+    const r = await iniciarSessaoHCE(() => {
+      if (fluxoRef.current === meu && etapaRef.current === "aguardando_nfc") {
+        liberar("Presença confirmada na chave!");
+      }
+    });
+    if (meu !== fluxoRef.current) {
+      await pararSessaoHCE();
+      return;
+    }
+    if (!r.ok) {
+      setErroNfc(r.erro);
+      mudarEtapa("erro");
+      setMensagem(MSG_ERRO_NFC[r.erro]);
+      return;
+    }
+    const fim = Date.now() + JANELA_S * 1000;
+    setSegundos(JANELA_S);
+    mudarEtapa("aguardando_nfc");
+    setMensagem("Aproxime o celular da sua Aspen Key");
+    pararTimer();
+    timerRef.current = setInterval(() => {
+      if (fluxoRef.current !== meu) {
+        pararTimer();
+        return;
+      }
+      const restante = Math.ceil((fim - Date.now()) / 1000);
+      if (restante > 0) {
+        setSegundos(restante);
+        return;
+      }
+      encerrarJanela();
+      mudarEtapa("erro");
+      setMensagem("Tempo esgotado. Aproxime a chave e tente de novo.");
+    }, 250);
+  };
+
+  const iniciarFluxo = async () => {
+    await encerrarJanela();
+    const meu = fluxoRef.current;
+    setErroNfc(null);
+    setSegundos(JANELA_S);
+    const ok = await pedirBiometria();
+    if (!ok || meu !== fluxoRef.current) return;
+    await abrirJanelaNfc(meu);
+  };
+
+  useEffect(() => {
+    iniciarFluxo();
+    return () => {
+      fluxoRef.current += 1;
+      pararTimer();
+      pararSessaoHCE();
+      if (redirectRef.current) clearTimeout(redirectRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (estado) => {
+      if (estado === "active" || etapaRef.current !== "aguardando_nfc") return;
+      encerrarJanela();
+      mudarEtapa("erro");
+      setMensagem("A sessão NFC foi encerrada porque o app saiu de primeiro plano.");
+    });
+    return () => sub.remove();
+  }, [encerrarJanela]);
+
   const tentar = () => {
-    setEtapa("aguardando_nfc");
-    setMensagem("Aproxime seu celular do dispositivo");
-    iniciarNFC();
+    iniciarFluxo();
+  };
+
+  const simular = () => {
+    liberar("Acesso liberado com sucesso!");
   };
 
   const config = {
@@ -139,7 +224,7 @@ export default function Desbloqueio() {
         </Animated.View>
 
         <Text style={[styles.titulo, { color: colors.text }]}>
-          {etapa === "aguardando_nfc" && "Modo de acesso NFC"}
+          {etapa === "aguardando_nfc" && "Aproxime da chave"}
           {etapa === "aguardando_bio" && "Verificação biométrica"}
           {etapa === "sucesso" && "Acesso liberado!"}
           {etapa === "erro" && "Falha no acesso"}
@@ -151,17 +236,17 @@ export default function Desbloqueio() {
         {(etapa === "aguardando_nfc" || etapa === "aguardando_bio") && (
           <View style={styles.passosWrap}>
             <View style={styles.passo}>
-              <View style={[styles.passoBola, { backgroundColor: TEAL }]}>
-                <Ionicons name="wifi-outline" size={16} color="white" />
-              </View>
-              <Text style={[styles.passoText, { color: colors.textMuted }]}>Aproximar</Text>
-              <View style={[styles.passoLinha, { backgroundColor: colors.border }, etapa === "aguardando_bio" && { backgroundColor: TEAL }]} />
-            </View>
-            <View style={styles.passo}>
-              <View style={[styles.passoBola, etapa === "aguardando_bio" ? { backgroundColor: "#f59e0b" } : { backgroundColor: colors.border }]}>
-                <Ionicons name="finger-print-outline" size={16} color={etapa === "aguardando_bio" ? "white" : colors.textMuted} />
+              <View style={[styles.passoBola, { backgroundColor: etapa === "aguardando_bio" ? "#f59e0b" : TEAL }]}>
+                <Ionicons name="finger-print-outline" size={16} color="white" />
               </View>
               <Text style={[styles.passoText, { color: colors.textMuted }]}>Biometria</Text>
+              <View style={[styles.passoLinha, { backgroundColor: colors.border }, etapa === "aguardando_nfc" && { backgroundColor: TEAL }]} />
+            </View>
+            <View style={styles.passo}>
+              <View style={[styles.passoBola, etapa === "aguardando_nfc" ? { backgroundColor: TEAL } : { backgroundColor: colors.border }]}>
+                <Ionicons name="wifi-outline" size={16} color={etapa === "aguardando_nfc" ? "white" : colors.textMuted} />
+              </View>
+              <Text style={[styles.passoText, { color: colors.textMuted }]}>Aproximar</Text>
               <View style={[styles.passoLinha, { backgroundColor: colors.border }]} />
             </View>
             <View style={styles.passo}>
@@ -171,6 +256,10 @@ export default function Desbloqueio() {
               <Text style={[styles.passoText, { color: colors.textMuted }]}>Liberado</Text>
             </View>
           </View>
+        )}
+
+        {etapa === "aguardando_nfc" && (
+          <Text style={[styles.contagem, { color: segundos <= 5 ? "#ef4444" : TEAL }]}>{segundos}s</Text>
         )}
 
         {etapa === "sucesso" && (
@@ -187,8 +276,15 @@ export default function Desbloqueio() {
           </TouchableOpacity>
         )}
 
-        {etapa === "aguardando_nfc" && (
-          <TouchableOpacity style={[styles.btnTeste, { borderColor: TEAL }]} onPress={pedirBiometria}>
+        {etapa === "erro" && erroNfc === "nfcDesligado" && (
+          <TouchableOpacity style={[styles.btnTeste, { borderColor: TEAL }]} onPress={abrirConfiguracoesNfc}>
+            <Ionicons name="settings-outline" size={16} color={TEAL} />
+            <Text style={[styles.btnTesteText, { color: TEAL }]}>Abrir configurações de NFC</Text>
+          </TouchableOpacity>
+        )}
+
+        {(etapa === "aguardando_nfc" || (etapa === "erro" && erroNfc !== null)) && (
+          <TouchableOpacity style={[styles.btnTeste, { borderColor: TEAL }]} onPress={simular}>
             <Ionicons name="finger-print-outline" size={16} color={TEAL} />
             <Text style={[styles.btnTesteText, { color: TEAL }]}>Simular aproximação da chave (demo)</Text>
           </TouchableOpacity>
@@ -214,6 +310,7 @@ const styles = StyleSheet.create({
   iconePrincipal: { width: 140, height: 140, borderRadius: 70, alignItems: "center", justifyContent: "center", marginBottom: 8 },
   titulo: { fontSize: 24, fontWeight: "700", textAlign: "center" },
   mensagem: { fontSize: 15, textAlign: "center", lineHeight: 22 },
+  contagem: { fontSize: 34, fontWeight: "800" },
   passosWrap: { flexDirection: "row", alignItems: "center", marginTop: 8 },
   passo: { alignItems: "center", gap: 6 },
   passoBola: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },

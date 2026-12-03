@@ -1,31 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, AppState, Easing, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Animated, AppState, Easing, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useKeepAwake } from "expo-keep-awake";
-import NfcManager from "react-native-nfc-manager";
-import { HCESession, NFCTagType4, NFCTagType4NDEFContentType } from "react-native-hce";
+import { abrirConfiguracoesNfc, iniciarSessaoHCE, pararSessaoHCE, type EventoHCE } from "@/services/nfc-hce";
 import { useI18n } from "@/contexts/i18n";
 
 type Estado = "iniciando" | "pronto" | "detectada" | "confirmada" | "nfcDesligado" | "naoSuportado" | "erro";
-
-const CONTEUDO_TAG = "ASPEN-PRESENCA";
-const IGNORAR_INICIO_MS = 800;
-
-let ouvintesRegistrados = false;
-let destinoEventos: ((evento: string) => void) | null = null;
-
-function registrarOuvintes(sessao: HCESession) {
-  if (ouvintesRegistrados) return;
-  ouvintesRegistrados = true;
-  const eventos = [
-    HCESession.Events.HCE_STATE_CONNECTED,
-    HCESession.Events.HCE_STATE_READ,
-    HCESession.Events.HCE_STATE_DISCONNECTED,
-  ];
-  eventos.forEach((ev) => sessao.on(ev, () => destinoEventos?.(String(ev))));
-}
 
 export default function ConfirmarPresenca() {
   useKeepAwake();
@@ -34,28 +16,17 @@ export default function ConfirmarPresenca() {
   const [estado, setEstado] = useState<Estado>("iniciando");
   const [leituras, setLeituras] = useState(0);
   const [ultimoEvento, setUltimoEvento] = useState<string>("-");
-  const sessaoRef = useRef<HCESession | null>(null);
   const focadoRef = useRef(false);
-  const tokenRef = useRef(0);
-  const ignorarAteRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pulso = useRef(new Animated.Value(0)).current;
 
   const desativar = useCallback(async () => {
-    tokenRef.current += 1;
-    destinoEventos = null;
     if (timerRef.current) clearTimeout(timerRef.current);
-    const sessao = sessaoRef.current;
-    sessaoRef.current = null;
-    try {
-      await sessao?.setEnabled(false);
-    } catch {}
+    await pararSessaoHCE();
   }, []);
 
-  const tratarEvento = useCallback((evento: string) => {
-    if (Date.now() < ignorarAteRef.current) return;
+  const tratarEvento = useCallback((evento: EventoHCE) => {
     setUltimoEvento(evento);
-    if (evento !== "connected" && evento !== "read") return;
     setEstado("confirmada");
     setLeituras((n) => n + 1);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -64,46 +35,14 @@ export default function ConfirmarPresenca() {
   }, []);
 
   const ativar = useCallback(async () => {
-    if (Platform.OS !== "android") {
-      setEstado("naoSuportado");
+    setEstado("iniciando");
+    const r = await iniciarSessaoHCE(tratarEvento);
+    if (!focadoRef.current) {
+      await pararSessaoHCE();
       return;
     }
-    const meu = ++tokenRef.current;
-    destinoEventos = null;
-    try {
-      await NfcManager.start().catch(() => {});
-      if (meu !== tokenRef.current) return;
-      if (!(await NfcManager.isSupported())) {
-        setEstado("naoSuportado");
-        return;
-      }
-      if (!(await NfcManager.isEnabled())) {
-        setEstado("nfcDesligado");
-        return;
-      }
-      if (meu !== tokenRef.current) return;
-
-      const tag = new NFCTagType4({
-        type: NFCTagType4NDEFContentType.Text,
-        content: CONTEUDO_TAG,
-        writable: false,
-      });
-      const sessao = await HCESession.getInstance();
-      await sessao.setApplication(tag);
-      if (meu !== tokenRef.current) return;
-      await sessao.setEnabled(true);
-      if (meu !== tokenRef.current) {
-        await sessao.setEnabled(false).catch(() => {});
-        return;
-      }
-      sessaoRef.current = sessao;
-      registrarOuvintes(sessao);
-      ignorarAteRef.current = Date.now() + IGNORAR_INICIO_MS;
-      destinoEventos = tratarEvento;
-      setEstado("pronto");
-    } catch {
-      if (meu === tokenRef.current) setEstado("erro");
-    }
+    if (r.ok) setEstado("pronto");
+    else setEstado(r.erro === "naoSuportado" ? "naoSuportado" : r.erro === "nfcDesligado" ? "nfcDesligado" : "erro");
   }, [tratarEvento]);
 
   useFocusEffect(
@@ -186,7 +125,7 @@ export default function ConfirmarPresenca() {
         <Text style={[s.contador, { color: colors.textMuted }]}>Último evento NFC: {ultimoEvento}</Text>
 
         {estado === "nfcDesligado" && (
-          <TouchableOpacity style={s.btn} onPress={() => NfcManager.goToNfcSetting()}>
+          <TouchableOpacity style={s.btn} onPress={abrirConfiguracoesNfc}>
             <Text style={s.btnTexto}>Abrir configurações de NFC</Text>
           </TouchableOpacity>
         )}
