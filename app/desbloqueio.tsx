@@ -39,6 +39,8 @@ export default function Desbloqueio() {
   const fluxoRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const redirectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pausadoRef = useRef(false);
+  const fimRef = useRef(0);
 
   const mudarEtapa = (e: Etapa) => {
     etapaRef.current = e;
@@ -112,12 +114,15 @@ export default function Desbloqueio() {
     }
   };
 
+  const aoLerHCE = (meu: number) => () => {
+    if (fluxoRef.current === meu && etapaRef.current === "aguardando_nfc") {
+      liberar("Presença confirmada na chave!");
+    }
+  };
+
   const abrirJanelaNfc = async (meu: number) => {
-    const r = await iniciarSessaoHCE(() => {
-      if (fluxoRef.current === meu && etapaRef.current === "aguardando_nfc") {
-        liberar("Presença confirmada na chave!");
-      }
-    });
+    pausadoRef.current = false;
+    const r = await iniciarSessaoHCE(aoLerHCE(meu));
     if (meu !== fluxoRef.current) {
       await pararSessaoHCE();
       return;
@@ -129,6 +134,7 @@ export default function Desbloqueio() {
       return;
     }
     const fim = Date.now() + JANELA_S * 1000;
+    fimRef.current = fim;
     setSegundos(JANELA_S);
     mudarEtapa("aguardando_nfc");
     setMensagem("Aproxime o celular da sua Aspen Key");
@@ -171,13 +177,31 @@ export default function Desbloqueio() {
   }, []);
 
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (estado) => {
-      if (estado === "active" || etapaRef.current !== "aguardando_nfc") return;
-      encerrarJanela();
-      mudarEtapa("erro");
-      setMensagem("A sessão NFC foi encerrada porque o app saiu de primeiro plano.");
+    const sub = AppState.addEventListener("change", async (estado) => {
+      if (etapaRef.current !== "aguardando_nfc") return;
+      if (estado !== "active") {
+        pausadoRef.current = true;
+        await pararSessaoHCE();
+        return;
+      }
+      if (!pausadoRef.current) return;
+      pausadoRef.current = false;
+      if (Date.now() >= fimRef.current) return;
+      const meu = fluxoRef.current;
+      const r = await iniciarSessaoHCE(aoLerHCE(meu));
+      if (meu !== fluxoRef.current) {
+        await pararSessaoHCE();
+        return;
+      }
+      if (!r.ok) {
+        await encerrarJanela();
+        setErroNfc(r.erro);
+        mudarEtapa("erro");
+        setMensagem(MSG_ERRO_NFC[r.erro]);
+      }
     });
     return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encerrarJanela]);
 
   const tentar = () => {

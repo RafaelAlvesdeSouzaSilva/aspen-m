@@ -1,3 +1,63 @@
+diff --git a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/HceModule.java b/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/HceModule.java
+index 73179ad..37dcd24 100644
+--- a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/HceModule.java
++++ b/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/HceModule.java
+@@ -6,8 +6,12 @@
+ 
+ package com.reactnativehce;
+ 
++import android.app.Activity;
+ import android.content.ComponentName;
+ import android.content.pm.PackageManager;
++import android.nfc.NfcAdapter;
++import android.nfc.cardemulation.CardEmulation;
++import android.util.Log;
+ 
+ import com.facebook.react.bridge.Arguments;
+ import com.facebook.react.bridge.ReactApplicationContext;
+@@ -40,7 +44,7 @@ public class HceModule extends ReactContextBaseJavaModule {
+     hceModel = HceViewModel.getInstance(context.getApplicationContext());
+ 
+     if (prefManager.exists()) {
+-      this.enableHceService(prefManager.getEnabled());
++      this.enableHceService(false);
+     }
+   }
+ 
+@@ -131,6 +135,33 @@ public class HceModule extends ReactContextBaseJavaModule {
+   public void setEnabled(Boolean enabled, Promise promise) {
+     this.prefManager.setEnabled(enabled);
+     this.enableHceService(enabled);
++    this.definirServicoPreferido(enabled);
+     promise.resolve(enabled);
+   }
++
++  private void definirServicoPreferido(final boolean preferir) {
++    final Activity activity = getCurrentActivity();
++    if (activity == null) {
++      return;
++    }
++    activity.runOnUiThread(new Runnable() {
++      @Override
++      public void run() {
++        try {
++          NfcAdapter adapter = NfcAdapter.getDefaultAdapter(activity);
++          if (adapter == null) {
++            return;
++          }
++          CardEmulation emulation = CardEmulation.getInstance(adapter);
++          if (preferir) {
++            emulation.setPreferredService(activity, new ComponentName(activity, CardService.class));
++          } else {
++            emulation.unsetPreferredService(activity);
++          }
++        } catch (Exception e) {
++          Log.w("HceModule", "Servico preferido nao definido: " + e.getMessage());
++        }
++      }
++    });
++  }
+ }
 diff --git a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java b/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java
 index f666c0f..ba91a1e 100644
 --- a/node_modules/react-native-hce/android/src/main/java/com/reactnativehce/services/CardService.java
